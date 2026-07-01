@@ -1,0 +1,39 @@
+# mailbar 配置文件
+
+[server]
+host = "imap.example.com"
+port = 993
+username = "user@example.com"
+password = "your-password-here"
+use_tls = true
+
+# 检查间隔（秒），默认 300（5分钟），最小 30
+check_interval = 300
+
+# 每次最多获取的新邮件数量，默认 50
+max_fetch = 50
+
+# 匹配规则（可定义多条，所有非空字段为 AND 关系）
+# 支持字段: name, sender, subject, regex
+
+[[rules]]
+name = "老板邮件"
+sender = "boss@company.com"
+
+[[rules]]
+name = "紧急关键词"
+subject = "urgent"
+
+[[rules]]
+name = "CI/CD 告警"
+regex = "(?i)(build failed|pipeline.*error|deploy.*failed)"
+
+[[rules]]
+name = "特定发件人+关键词"
+sender = "alerts@service.com"
+subject = "production"
+
+[notify]
+enabled = true
+# 每次检查最多发送的通知数量，默认 5
+max_per_cycle = 5
