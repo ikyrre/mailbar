@@ -10,6 +10,7 @@ import (
 
 	"github.com/emersion/go-imap"
 	"github.com/emersion/go-imap/client"
+	id "github.com/emersion/go-imap-id"
 )
 
 // EmailHeader 邮件头信息（仅保留必要字段）
@@ -46,6 +47,20 @@ func FetchNewEmails(cfg *Config, state *State) ([]EmailHeader, error) {
 
 	if err := c.Login(cfg.Server.Username, cfg.Server.Password); err != nil {
 		return nil, fmt.Errorf("IMAP 登录失败: %w", err)
+	}
+
+	// 发送 IMAP ID 命令（网易系邮箱要求客户端标识身份）
+	idClient := id.NewClient(c)
+	supportsID, _ := idClient.SupportID()
+	if supportsID {
+		clientID := id.ID{
+			id.FieldName:    "mailbar",
+			id.FieldVersion: "1.0.0",
+			id.FieldVendor:  "mailbar",
+		}
+		if _, err := idClient.ID(clientID); err != nil {
+			return nil, fmt.Errorf("IMAP ID 命令失败: %w", err)
+		}
 	}
 
 	mbox, err := c.Select("INBOX", true) // 只读模式

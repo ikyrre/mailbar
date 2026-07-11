@@ -18,7 +18,6 @@ func main() {
 	// 解析配置文件路径
 	cfgFile := *configPath
 	if cfgFile == "" {
-		// 尝试当前目录
 		if _, err := os.Stat("config.toml"); err == nil {
 			cfgFile = "config.toml"
 		} else {
@@ -39,10 +38,10 @@ func main() {
 	state := LoadState(StatePath())
 
 	app := &App{
-		cfg:    cfg,
-		rules:  rules,
-		state:  state,
-		quitCh: make(chan struct{}),
+		cfg:      cfg,
+		rules:    rules,
+		state:    state,
+		checkCh:  make(chan struct{}, 1),
 	}
 
 	systray.Run(app.onReady, app.onExit)
@@ -53,74 +52,69 @@ type App struct {
 	cfg      *Config
 	rules    []CompiledRule
 	state    *State
-	quitCh   chan struct{}
-	lastCheck time.Time
+	checkCh  chan struct{} // 手动触发检查的信号
+
+	// 菜单项引用（创建一次，动态更新标题）
+	mStatus    *systray.MenuItem
+	mLastCheck *systray.MenuItem
+	mSlots     []*systray.MenuItem // 匹配邮件的槽位
 }
+
+const maxSlots = 5 // 菜单栏最多显示的匹配邮件数
 
 func (a *App) onReady() {
 	systray.SetTemplateIcon(iconNormal, iconNormal)
 	systray.SetTitle("")
 	systray.SetTooltip("mailbar - 邮件检查器")
 
-	a.rebuildMenu(nil, "")
-
-	// 启动检查循环
-	go a.runCheckLoop()
-
-	// 立即执行一次检查
-	go a.doCheck()
-}
-
-func (a *App) onExit() {
-	_ = SaveState(StatePath(), a.state)
-}
-
-// rebuildMenu 重建菜单栏内容
-func (a *App) rebuildMenu(matches []MatchedEmail, errMsg string) {
-	systray.ResetMenu()
-
-	// 状态行
-	if errMsg != "" {
-		systray.AddMenuItem("⚠ "+errMsg, "")
-	} else {
-		systray.AddMenuItem("✓ 运行中", "")
-	}
-
-	if !a.lastCheck.IsZero() {
-		systray.AddMenuItem("上次检查: "+a.lastCheck.Format("15:04:05"), "")
-	}
-
+	// 创建固定的菜单项（仅创建一次）
+	a.mStatus = systray.AddMenuItem("✓ 运行中", "")
+	a.mLastCheck = systray.AddMenuItem("上次检查: -", "")
 	systray.AddSeparator()
 
-	// 匹配到的邮件
-	if len(matches) > 0 {
-		for _, m := range matches {
-			title := fmt.Sprintf("[%s] %s", m.RuleName, truncate(m.Email.Subject, 30))
-			systray.AddMenuItem(title, m.Email.From)
-		}
-		systray.AddSeparator()
+	// 预分配邮件槽位（初始隐藏）
+	a.mSlots = make([]*systray.MenuItem, maxSlots)
+	for i := 0; i < maxSlots; i++ {
+		a.mSlots[i] = systray.AddMenuItem("", "")
+		a.mSlots[i].Hide()
 	}
+	systray.AddSeparator()
 
-	// 操作按钮
 	mCheck := systray.AddMenuItem("立即检查", "")
 	systray.AddSeparator()
 	mQuit := systray.AddMenuItem("退出", "")
 
-	// 菜单点击处理
+	// 点击处理（单一 goroutine，避免重复创建）
 	go func() {
 		for {
 			select {
 			case <-mCheck.ClickedCh:
-				go a.doCheck()
+				select {
+				case a.checkCh <- struct{}{}:
+				default:
+				}
 			case <-mQuit.ClickedCh:
 				systray.Quit()
 				return
 			}
 		}
 	}()
+
+	// 启动检查循环（包含定时器和手动触发）
+	go a.runCheckLoop()
+
+	// 立即执行一次检查
+	select {
+	case a.checkCh <- struct{}{}:
+	default:
+	}
 }
 
-// runCheckLoop 定时检查循环
+func (a *App) onExit() {
+	_ = SaveState(StatePath(), a.state)
+}
+
+// runCheckLoop 定时 + 手动触发的检查循环
 func (a *App) runCheckLoop() {
 	ticker := time.NewTicker(time.Duration(a.cfg.CheckInterval) * time.Second)
 	defer ticker.Stop()
@@ -129,22 +123,26 @@ func (a *App) runCheckLoop() {
 		select {
 		case <-ticker.C:
 			a.doCheck()
-		case <-a.quitCh:
-			return
+		case <-a.checkCh:
+			a.doCheck()
 		}
 	}
 }
 
 // doCheck 执行一次邮件检查
 func (a *App) doCheck() {
+	log.Printf("开始检查邮件...")
 	emails, err := FetchNewEmails(a.cfg, a.state)
-	a.lastCheck = time.Now()
 
 	if err != nil {
 		log.Printf("检查失败: %v", err)
-		a.rebuildMenu(nil, err.Error())
+		a.mStatus.SetTitle("⚠ " + err.Error())
+		a.mLastCheck.SetTitle("上次检查: " + time.Now().Format("15:04:05"))
+		a.hideAllSlots()
 		return
 	}
+
+	log.Printf("获取到 %d 封新邮件", len(emails))
 
 	// 匹配规则
 	var allMatches []MatchedEmail
@@ -158,6 +156,8 @@ func (a *App) doCheck() {
 		}
 	}
 
+	log.Printf("匹配到 %d 条规则命中", len(allMatches))
+
 	// 更新图标和标题
 	if len(allMatches) > 0 {
 		systray.SetTemplateIcon(iconAlert, iconAlert)
@@ -167,7 +167,12 @@ func (a *App) doCheck() {
 		systray.SetTitle("")
 	}
 
-	a.rebuildMenu(allMatches, "")
+	// 更新菜单项文本（不重建菜单）
+	a.mStatus.SetTitle("✓ 运行中")
+	a.mLastCheck.SetTitle("上次检查: " + time.Now().Format("15:04:05"))
+
+	// 更新邮件槽位
+	a.updateSlots(allMatches)
 
 	// 发送通知
 	if len(allMatches) > 0 {
@@ -176,6 +181,28 @@ func (a *App) doCheck() {
 
 	// 保存状态
 	_ = SaveState(StatePath(), a.state)
+}
+
+// updateSlots 更新匹配邮件的槽位显示
+func (a *App) updateSlots(matches []MatchedEmail) {
+	for i := 0; i < maxSlots; i++ {
+		if i < len(matches) {
+			m := matches[i]
+			title := fmt.Sprintf("[%s] %s", m.RuleName, truncate(m.Email.Subject, 30))
+			a.mSlots[i].SetTitle(title)
+			a.mSlots[i].SetTooltip(m.Email.From)
+			a.mSlots[i].Show()
+		} else {
+			a.mSlots[i].Hide()
+		}
+	}
+}
+
+// hideAllSlots 隐藏所有邮件槽位
+func (a *App) hideAllSlots() {
+	for i := 0; i < maxSlots; i++ {
+		a.mSlots[i].Hide()
+	}
 }
 
 // truncate 截断字符串到指定长度

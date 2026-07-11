@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"log"
 	"os/exec"
 	"strings"
 	"time"
@@ -43,7 +44,12 @@ func NotifyMatches(matches []MatchedEmail, cfg *NotifyConfig) {
 		if len(subtitle) > 60 {
 			subtitle = subtitle[:60] + "..."
 		}
-		_ = SendNotification("mailbar - "+m.RuleName, subtitle, m.Email.Subject)
+		err := SendNotification("mailbar - "+m.RuleName, subtitle, m.Email.Subject)
+		if err != nil {
+			log.Printf("通知发送失败: %v (邮件: %s)", err, m.Email.Subject)
+		} else {
+			log.Printf("通知已发送: [%s] %s", m.RuleName, m.Email.Subject)
+		}
 
 		// 避免通知风暴，间隔 100ms
 		if i < limit-1 && i < len(matches)-1 {

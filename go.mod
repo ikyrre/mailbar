@@ -6,6 +6,7 @@ require (
 	fyne.io/systray v1.11.0
 	github.com/BurntSushi/toml v1.4.0
 	github.com/emersion/go-imap v1.2.1
+	github.com/emersion/go-imap-id v0.0.0-20190926060100-f94a56b9ecde
 )
 
 require (
