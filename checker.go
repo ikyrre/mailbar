@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -205,8 +206,7 @@ func SaveState(path string, state *State) error {
 	uid := state.HighestUID
 	stateMu.Unlock()
 
-	dir := StatePath()
-	dir = dir[:strings.LastIndex(dir, "/")]
+	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
